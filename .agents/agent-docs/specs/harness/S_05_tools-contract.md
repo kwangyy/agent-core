@@ -18,8 +18,8 @@ author_email: yangzequ1@huawei.com
 |---|---|
 | 类型 | spec |
 | 关联模块 | `openjiuwen/harness/tools/`（130 文件）、`openjiuwen/harness/schema/task.py`、`openjiuwen/core/foundation/tool/base.py`（`Tool.render_for_llm`） |
-| 最近一次修订日期 | 2026-11-05 |
-| 关联 feature | `F_04_tool-result-llm-rendering.md`、`F_05_browser-task-integrity.md`、F_12_browser-jev-shared-observation、F_13_browser-local-decision-loop、F_21_cua-desktop-subagent、F_23_progressive-tool-discovery-metadata、F_20261104_1720_tool-execution-environment |
+| 最近一次修订日期 | 2026-12-17 |
+| 关联 feature | `F_04_tool-result-llm-rendering.md`、`F_05_browser-task-integrity.md`、F_12_browser-jev-shared-observation、F_13_browser-local-decision-loop、F_21_cua-desktop-subagent、F_23_progressive-tool-discovery-metadata、F_20261104_1720_tool-execution-environment、F_20261217_1454_browser-write-guard-reset |
 
 ## 范围 / 边界
 
@@ -815,6 +815,27 @@ See F_27 for replay boundaries and validation results.
 - Dedicated browser logs append on reopen. Retargeting/disable closes the prior owned
   handler, so a new test path cannot continue writing into the prior run. Callers use
   OPENJIUWEN_BROWSER_AGENT_LOG_FILE for isolation; host rotation remains host-owned.
+
+### Browser write-guard reset (F_20261217_1454, 2026-12-17)
+
+- The write guard latches on the in-flight execution states (`prepared`, `dispatched`,
+  `dispatched_unknown`) and refuses later writes with
+  `browser_write_requires_reconciliation`. `abandoned` is a sixth terminal execution state
+  that settles such an entry without certifying it: the entry keeps the `executed` value the
+  dispatch produced and records `abandoned_at`, `abandoned_reason` and `abandoned_at_url`.
+  Guard release follows from leaving the in-flight states; it is not a claim that the site
+  was unchanged, and the receipt tells the caller to read the page back.
+- `browser_reset_to_url` is a runtime helper tool, not an MCP primitive, and is exempt from
+  the write guard (`reset_to_url` in `_READ_TOOLS`). It navigates to an absolute http(s) URL,
+  starts a new page generation and then abandons the outstanding uncertain writes. Navigation
+  success is required before any journal mutation; a failed navigation keeps the block.
+- The tool refuses `reset_without_pending_writes`, `reset_budget_exhausted` (three per task)
+  and `reset_requires_intervening_observation`, and requires a 1–300 character reason. It is
+  a recovery hatch for effects no fixed read can settle, not a navigation route and not a
+  retry budget. Ordinary navigation stays on `browser_page_action`.
+- The capture left behind is recorded as `phase_invalidated_capture` before the page
+  advances. When the follow-up observation fails, the decision snapshot is cleared rather
+  than retaining pre-reset controls.
 
 ## 客户端执行的工具（client tools，当前契约）
 
