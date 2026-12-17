@@ -201,7 +201,9 @@ def prepare(session: Any, inputs: Any, runtime: Any = None, *, effect_adapter: A
     if unresolved_writes(state) and entry["impact"] not in {"read", "local_ui"}:
         raise ValueError(
             "browser_write_requires_reconciliation: verify outstanding business effects with fixed reads; "
-            "snapshot/probes/navigation and known local UI remain available. Do not repeat unknown writes."
+            "snapshot/probes/navigation and known local UI remain available. Do not repeat unknown writes. "
+            "If no fixed read can settle them, browser_reset_to_url reloads a stated page and abandons them "
+            "under your stated reason, which releases this block without verifying those effects."
         )
     pending_ids = {e["call_id"] for e in unresolved_writes(state)}
     pending = [e for e in journal if e["call_id"] in pending_ids]
