@@ -23,7 +23,7 @@ design_note: 无独立 D 设计；方向在本次任务中与用户直接确认�
 | Scope | `browser_reset_to_url` runtime helper tool, `abandoned` execution state, write-guard read exemption |
 | Specs | S_05 |
 | Refs | WebArena GitLab runs `glfix`/`glfix2`/`glfix3`/`gllock` (2026-12-17), deepseek-v4.1-flash, max_output_tokens 4096 |
-| Test baseline | 18 new unit cases + 5 updated runtime-tool cases (38 passed); 1 gated system case; full `tests/unit_tests/harness/tools/browser_move/` identical to HEAD baseline |
+| Test baseline | 21 new unit cases + 5 updated runtime-tool cases (47 passed with the pre-existing lean-guard case); 1 gated system case; full `tests/unit_tests/harness/tools/browser_move/` identical to HEAD baseline |
 
 ## Background
 
@@ -100,6 +100,20 @@ Task state gains `reset_to_url_count` and `reset_to_url_sequence`.
    follow-up observation fails, `decision_snapshot` is cleared rather than left holding pre-reset
    controls — stale controls presented as the new page's facts are worse than no controls.
 
+7. **The denial names the tool that releases it.** The first cut shipped the hatch in the tool
+   catalogue only, so a blocked model had to connect `browser_write_requires_reconciliation` to a
+   tool description it had read once at the top of the request. Task 747 did make that connection,
+   but nothing made it likely. The guard message now names `browser_reset_to_url` in the same
+   payload that refuses the write, after — not instead of — the instruction to read first, and
+   states that the release does not verify the effects.
+
+   The wording is constrained by `BrowserRuntimeRail._denial_code`, which routes on substrings:
+   "known url" would reclassify this denial as `browser_direct_navigation_required`, and
+   "budget exhausted", "semantic", "replan", "browser_progress" and "screenshot input" each have
+   their own code. A test asserts the classification stays `browser_action_denied` and that none
+   of those substrings appear, because a future reword of this sentence is exactly how that
+   breaks silently.
+
 ## Rejected alternatives
 
 - **Auto-release after N denials.** Removes the model's statement of why, gives the journal no
@@ -138,6 +152,11 @@ Task state gains `reset_to_url_count` and `reset_to_url_sequence`.
   a fixed read shows no member was added", and completed — **1.0 in 98 s**, against a historical
   latched run of 0.0 in 662 s with 148 denials. Across 60 post-fix task-runs the guard latched
   twice; no reset call was ever refused.
+- **Denial pointer**: reverting only the added sentence leaves exactly
+  `test_the_denial_names_the_tool_that_can_release_it` and
+  `test_the_denial_does_not_present_the_reset_as_a_verification` failing, 19 passing. The
+  pre-existing `test_browser_lean_guards` case matches on the unchanged
+  `browser_write_requires_reconciliation` prefix and still passes.
 
 ## Known gaps
 

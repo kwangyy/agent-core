@@ -836,6 +836,12 @@ See F_27 for replay boundaries and validation results.
 - The capture left behind is recorded as `phase_invalidated_capture` before the page
   advances. When the follow-up observation fails, the decision snapshot is cleared rather
   than retaining pre-reset controls.
+- The `browser_write_requires_reconciliation` denial names `browser_reset_to_url` after the
+  instruction to settle the effects with fixed reads, and states that the release does not
+  verify them. The denial text is classified by substring
+  (`BrowserRuntimeRail._denial_code`), so it must not contain `known url`,
+  `budget exhausted`, `semantic`, `replan`, `browser_progress` or `screenshot input`; the
+  code stays `browser_action_denied`.
 
 ## 客户端执行的工具（client tools，当前契约）
 
