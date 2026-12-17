@@ -27,6 +27,7 @@ from openjiuwen.harness.tools.browser_move.playwright_runtime.runtime_tools impo
     BrowserListActionsTool,
     BrowserProbeCardsTool,
     BrowserProbeInteractivesTool,
+    BrowserResetToUrlTool,
     BrowserRuntimeHealthTool,
     build_browser_runtime_tools,
 )
@@ -56,7 +57,7 @@ def _make_runtime() -> BrowserAgentRuntime:
 
 def test_build_browser_runtime_tools_returns_helper_tools_by_default() -> None:
     tools = build_browser_runtime_tools(_make_runtime())
-    assert len(tools) == 4
+    assert len(tools) == 5
 
 
 def test_each_tool_is_tool_subclass() -> None:
@@ -76,15 +77,17 @@ def test_default_helper_tool_names() -> None:
         "browser_probe_cards",
         "browser_batch_interact",
         "browser_phase",
+        "browser_reset_to_url",
     ]
 
 
 def test_helper_tool_classes() -> None:
-    probe_interactives, probe_cards, batch_interact, phase = build_browser_runtime_tools(_make_runtime())
+    probe_interactives, probe_cards, batch_interact, phase, reset = build_browser_runtime_tools(_make_runtime())
     assert isinstance(probe_interactives, BrowserProbeInteractivesTool)
     assert isinstance(probe_cards, BrowserProbeCardsTool)
     assert isinstance(batch_interact, BrowserBatchInteractTool)
     assert phase.card.name == "browser_phase"
+    assert isinstance(reset, BrowserResetToUrlTool)
 
 
 def test_language_en_uses_non_empty_descriptions() -> None:
