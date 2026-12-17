@@ -221,3 +221,35 @@ def test_prepare_still_refuses_the_tools_the_reset_recovers_from():
                        ("mcp_browser_fill_form", {"fields": [{"name": "n", "value": "v"}]})):
         with pytest.raises(ValueError, match="browser_write_requires_reconciliation"):
             journal_prepare(session, _prepare_call(tool, args), runtime)
+
+
+def _denial_message():
+    """The exact ValueError text a latched guard raises, as the model receives it."""
+    session, _ = _latched_session()
+    runtime, _ = _runtime()
+    with pytest.raises(ValueError) as caught:
+        journal_prepare(session, _prepare_call("mcp_browser_evaluate", {"function": "() => 1"}), runtime)
+    return str(caught.value)
+
+
+def test_the_denial_names_the_tool_that_can_release_it():
+    """Without this the model only learns of the hatch from the tool catalogue, never from the block."""
+    message = _denial_message()
+    assert "browser_reset_to_url" in message
+
+
+def test_the_denial_does_not_present_the_reset_as_a_verification():
+    message = _denial_message()
+    assert "without verifying" in message
+    assert "fixed reads" in message  # Reading first is still the instruction that comes before the hatch.
+
+
+def test_the_denial_still_classifies_as_browser_action_denied():
+    """_denial_code routes on substrings: 'known url' would reroute this to direct-navigation."""
+    from openjiuwen.harness.tools.browser_move.playwright_runtime.runtime import BrowserRuntimeRail
+
+    message = _denial_message()
+    assert BrowserRuntimeRail._denial_code(message) == "browser_action_denied"
+    for hijacking_substring in ("known url", "budget exhausted", "semantic", "replan",
+                                "browser_progress", "screenshot input"):
+        assert hijacking_substring not in message.lower()
