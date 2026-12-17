@@ -4,13 +4,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List
+from urllib.parse import urlsplit
 
 from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.harness.tools.base_tool import ToolOutput
 
-from .execution_journal import execution_scope
+from .execution_journal import abandon_pending, execution_scope
+from .phase_contract import save, task_state, unresolved_writes
 
 if TYPE_CHECKING:
     from .runtime import BrowserAgentRuntime
@@ -875,6 +878,112 @@ class BrowserRuntimeHealthTool(Tool):
             yield None
 
 
+_RESET_MAX_PER_TASK = 3
+_RESET_DESC = (
+    "Recover from a blocked write by reloading a known URL. Use it only when an ordinary action was "
+    "refused with browser_write_requires_reconciliation and no fixed read can settle the earlier "
+    "effect. It reloads {url}, starts a new page generation, and releases the write block by marking "
+    "the outstanding uncertain writes abandoned. Abandoned is not verified: those writes may already "
+    "have changed the site, so read the page back before touching their targets again. Requires a "
+    "short {reason}. At most three per task, and never twice without an observation in between. "
+    "For ordinary navigation use browser_page_action navigate instead."
+)
+_RESET_PARAMS: Dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["url", "reason"],
+    "properties": {
+        "url": {"type": "string", "description": "Absolute http(s) URL to reload and continue from"},
+        "reason": {
+            "type": "string", "minLength": 1, "maxLength": 300,
+            "description": "Why the earlier write cannot be settled by reading",
+        },
+    },
+}
+
+
+class BrowserResetToUrlTool(Tool):
+    """Reload a known URL and release the write block, recording what was abandoned."""
+
+    accepts_tool_callback_context = True
+
+    def __init__(self, runtime: "BrowserAgentRuntime"):
+        super().__init__(ToolCard(name="browser_reset_to_url", description=_RESET_DESC, input_params=_RESET_PARAMS))
+        self._runtime = runtime
+
+    async def invoke(self, inputs: Dict[str, Any], **kwargs: Any) -> ToolOutput:
+        session = kwargs.get("session")
+        state = task_state(session)
+        try:
+            if set(inputs) != {"url", "reason"}:
+                raise ValueError("invalid_reset_arguments")
+            url, reason = inputs["url"], inputs["reason"]
+            if not isinstance(url, str) or not isinstance(reason, str):
+                raise ValueError("invalid_reset_arguments")
+            reason = reason.strip()
+            if not 0 < len(reason) <= 300:
+                raise ValueError("reset_requires_reason")
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("invalid_reset_url")
+            if not unresolved_writes(state):
+                raise ValueError("reset_without_pending_writes")
+            used = int(state.get("reset_to_url_count", 0))
+            if used >= _RESET_MAX_PER_TASK:
+                raise ValueError("reset_budget_exhausted")
+            sequence = int(state.get("phase_observation_sequence", 0))
+            if used and sequence <= int(state.get("reset_to_url_sequence", -1)):
+                raise ValueError("reset_requires_intervening_observation")
+
+            page = self._runtime.ensure_page_state()
+            # Read the capture being left behind before advance() clears the snapshot.
+            stale_capture = (page.export_decision_observation() or {}).get("capture_id")
+            result = await self._runtime.call_playwright_tool("browser_navigate", {"url": url})
+            if not self._runtime.classify_tool_result(result)["success"]:
+                raise RuntimeError("reset_navigation_failed")
+
+            page.advance(url=url)
+            if stale_capture:
+                state["phase_invalidated_capture"] = stale_capture
+            abandoned = abandon_pending(state, url=url, reason=reason)
+            state["reset_to_url_count"] = used + 1
+            state["reset_to_url_sequence"] = sequence
+            save(session, state)
+
+            observed = False
+            try:
+                self._runtime.clear_post_observation()
+                async with asyncio.timeout(5.0):
+                    metadata, error = await self._runtime.capture_browser_metadata(include_decision=True)
+                if not error:
+                    self._runtime.retain_post_observation({"_runtime_observation": metadata})
+                    observed = True
+            except Exception:
+                pass  # The reset itself stands even when the follow-up capture fails.
+            if not observed:
+                page.decision_snapshot = {}  # Never publish the pre-reset controls as this page's facts.
+
+            return ToolOutput(success=True, data={
+                "ok": True,
+                "executed": True,
+                "url": url,
+                "reason": reason,
+                "observation_updated": observed,
+                "abandoned_writes": abandoned,
+                "resets_remaining": _RESET_MAX_PER_TASK - (used + 1),
+                "page_state": page.export_summary(),
+                "note": (
+                    "Those writes were abandoned, not verified: they may already have taken effect. "
+                    "Read the page back before acting on their targets again."
+                ),
+            })
+        except Exception as exc:
+            return ToolOutput(success=False, error=f"{type(exc).__name__}: {exc}")
+
+    async def stream(self, inputs: Dict[str, Any], **kwargs: Any) -> AsyncIterator[ToolOutput]:
+        yield await self.invoke(inputs, **kwargs)
+
+
 def build_browser_runtime_tools(
     runtime: "BrowserAgentRuntime",
     language: str = "cn",
@@ -894,6 +1003,7 @@ def build_browser_runtime_tools(
     from .phase_contract import BrowserPhaseTool
 
     result.append(BrowserPhaseTool(runtime))
+    result.append(BrowserResetToUrlTool(runtime))
     if getattr(runtime, "decision_policy", None) is not None:
         from .policy_page_action import BrowserPageActionTool
 

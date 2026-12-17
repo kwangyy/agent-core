@@ -28,7 +28,8 @@ _READ_OPS = {
     "extract_value",
     "sleep",
 }
-_READ_TOOLS = ("snapshot", "probe_", "browser_find", "get_", "recall", "runtime_health", "browser_phase", "wait_for")
+_READ_TOOLS = ("snapshot", "probe_", "browser_find", "get_", "recall", "runtime_health", "browser_phase",
+               "wait_for", "reset_to_url")
 
 
 def is_write(tool: str, args: dict[str, Any]) -> bool:
@@ -501,6 +502,7 @@ _PROJECTED_ENTRY_KEYS = (
     "requires_verification",
     "evidence_ref",
     "source",
+    "abandoned_reason",
 )
 _PROJECTED_STEP_KEYS = (
     "index",
@@ -554,3 +556,33 @@ def verify_effects(state: dict[str, Any], entry: dict[str, Any], evidence: dict[
         if step["index"] in indices:
             step.update(effect_verified=True, evidence_ref=evidence)
     _log(state, entry)
+
+
+IN_FLIGHT_EXECUTION_STATES = ("prepared", "dispatched", "dispatched_unknown")
+
+
+def abandon_pending(state: dict[str, Any], *, url: str, reason: str) -> list[dict[str, Any]]:
+    """Settle outstanding uncertain writes after a deliberate reset to a known URL.
+
+    This never certifies that the recorded effects did not happen. Entries keep the
+    ``executed`` value the dispatch actually produced and are marked ``abandoned``
+    with the caller's stated reason, so a run that walked away from an unverified
+    business effect stays distinguishable from a clean one. Releasing the write
+    guard follows from leaving the in-flight states; it is not a claim about the
+    site, and callers must still read the page back.
+    """
+    abandoned: list[dict[str, Any]] = []
+    for entry in unresolved_writes(state):
+        entry.update(
+            execution_state="abandoned",
+            abandoned_at=time.time(),
+            abandoned_reason=reason,
+            abandoned_at_url=url,
+            requires_verification=False,
+        )
+        for step in entry.get("steps", []):
+            if step.get("execution_state") in IN_FLIGHT_EXECUTION_STATES:
+                step.update(execution_state="abandoned")
+        _log(state, entry)
+        abandoned.append(project_entry(entry))
+    return abandoned
